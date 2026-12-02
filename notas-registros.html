@@ -148,22 +148,34 @@
 </div>
 
 <script>
-  // INTERCEPTADOR AUTOMÁTICO DE AUDITORIA: Injeta o nome do usuário logado em todas as ações
-  const _fetchOriginal = window.fetch;
-  window.fetch = function(url, options) {
-    if (options && options.method === 'POST' && typeof options.body === 'string') {
-      try {
-        const uLog = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
-        const nomeAutor = (uLog.nome || uLog.usuario?.nome || uLog.col1 || "").toUpperCase();
-        let bodyObj = JSON.parse(options.body);
-        if (nomeAutor && !bodyObj.usuarioLogado) bodyObj.usuarioLogado = nomeAutor;
-        options.body = JSON.stringify(bodyObj);
-      } catch (e) {}
-    }
-    return _fetchOriginal(url, options);
-  };
+  // Usa a API_URL do portal-core.js se existir, senão usa a URL direta
+  const URL_SCRIPT = (typeof API_URL !== 'undefined' && API_URL)
+    ? API_URL
+    : "https://script.google.com/macros/s/AKfycbyNedpZQsNt5lzHtrCSRfC4bWFEuCHHkZ4ygbm-DDm0NUBVARWS5GNFMu2zB3WutFE/exec";
 
-  const API_URL = "https://script.google.com/macros/s/AKfycbyNedpZQsNt5lzHtrCSRfC4bWFEuCHHkZ4ygbm-DDm0NUBVARWS5GNFMu2zB3WutFE/exec";
+  // Função padrão para chamadas ao Google Apps Script sem erro de CORS (Failed to fetch)
+  async function chamarApi(payload) {
+    const uLog = JSON.parse(localStorage.getItem('usuarioLogado') || '{}');
+    const nomeAutor = (uLog.nome || uLog.usuario?.nome || uLog.col1 || "").toUpperCase();
+    if (nomeAutor && !payload.usuarioLogado) {
+      payload.usuarioLogado = nomeAutor;
+    }
+
+    const res = await fetch(URL_SCRIPT, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return await res.json();
+  }
+
   let dadosTurmaAtual = [];
   let dadosTurmaFiltrados = [];
   let nomeTurmaSelecionada = "";
@@ -193,7 +205,7 @@
   }
 
   // Carregar Séries no Select ao abrir
- window.onload = async function() {
+  window.addEventListener('DOMContentLoaded', async function() {
     const u = JSON.parse(localStorage.getItem('usuarioLogado') || 'null');
     if (u) {
       let nomeProf = u.nome || u.usuario?.nome || u.col1 || "Usuário";
@@ -206,14 +218,7 @@
     const selectSerie = document.getElementById('filtroSerie');
 
     try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'listarConfig', tipo: 'SERIE' })
-      });
-
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const dados = await res.json();
-
+      const dados = await chamarApi({ action: 'listarConfig', tipo: 'SERIE' });
       let listaTurmas = [];
 
       if (dados && Array.isArray(dados.lista) && dados.lista.length > 0) {
@@ -222,11 +227,7 @@
           .filter(Boolean);
       } else {
         // Fallback: busca as séries diretamente dos alunos cadastrados
-        const resAlt = await fetch(API_URL, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'getFiltrosOcorrencias' })
-        });
-        const dadosAlt = await resAlt.json();
+        const dadosAlt = await chamarApi({ action: 'getFiltrosOcorrencias' });
         if (dadosAlt && Array.isArray(dadosAlt.alunos)) {
           listaTurmas = [...new Set(
             dadosAlt.alunos.map(a => String(a.serie || "").trim()).filter(Boolean)
@@ -246,7 +247,8 @@
       console.error("Erro detalhado ao carregar turmas:", e);
       selectSerie.innerHTML = `<option value="">Erro ao carregar turmas (${e.message})</option>`;
     }
-  };
+  });
+
   // Função Principal para Calcular Notas da Turma
   async function carregarNotasTurma() {
     const anoLetivo = document.getElementById('filtroAno').value;
@@ -262,19 +264,19 @@
     });
 
     try {
-      const reqAlunos = fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'getFiltrosOcorrencias' }) }).then(r => r.json());
-      const reqOco = fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'buscarOcorrencias', filtros: { ignorarRestricao: true } }) }).then(r => r.json());
-      const reqBim = fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'listarConfig', tipo: 'BIMESTRE' }) }).then(r => r.json());
-      const reqPon = fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: 'listarConfig', tipo: 'PONTUACAO' }) }).then(r => r.json());
-
-      const [resAlunos, resOco, resBim, resPon] = await Promise.all([reqAlunos, reqOco, reqBim, reqPon]);
+      const [resAlunos, resOco, resBim, resPon] = await Promise.all([
+        chamarApi({ action: 'getFiltrosOcorrencias' }),
+        chamarApi({ action: 'buscarOcorrencias', filtros: { ignorarRestricao: true } }),
+        chamarApi({ action: 'listarConfig', tipo: 'BIMESTRE' }),
+        chamarApi({ action: 'listarConfig', tipo: 'PONTUACAO' })
+      ]);
 
       // Filtrar alunos da turma selecionada
       let todosAlunos = resAlunos.alunos || [];
       let alunosTurma = todosAlunos.filter(a => (a.serie || "").trim().toUpperCase() === serie.toUpperCase());
 
       // Ordenar alfabeticamente
-      alunosTurma.sort((a, b) => a.nome.localeCompare(b.nome));
+      alunosTurma.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
       if (alunosTurma.length === 0) {
         Swal.close();
