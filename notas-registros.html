@@ -193,7 +193,7 @@
   }
 
   // Carregar Séries no Select ao abrir
-  window.onload = async function() {
+ window.onload = async function() {
     const u = JSON.parse(localStorage.getItem('usuarioLogado') || 'null');
     if (u) {
       let nomeProf = u.nome || u.usuario?.nome || u.col1 || "Usuário";
@@ -203,25 +203,50 @@
       }
     }
 
+    const selectSerie = document.getElementById('filtroSerie');
+
     try {
       const res = await fetch(API_URL, {
         method: 'POST',
         body: JSON.stringify({ action: 'listarConfig', tipo: 'SERIE' })
       });
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const dados = await res.json();
-      let html = '<option value="">Selecione a Série...</option>';
-      if (dados.lista) {
-        dados.lista.sort((a, b) => a.col2.localeCompare(b.col2));
-        dados.lista.forEach(item => {
-          html += `<option value="${item.col2}">${item.col2}</option>`;
+
+      let listaTurmas = [];
+
+      if (dados && Array.isArray(dados.lista) && dados.lista.length > 0) {
+        listaTurmas = dados.lista
+          .map(item => String(item.col2 || item.col1 || "").trim())
+          .filter(Boolean);
+      } else {
+        // Fallback: busca as séries diretamente dos alunos cadastrados
+        const resAlt = await fetch(API_URL, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'getFiltrosOcorrencias' })
         });
+        const dadosAlt = await resAlt.json();
+        if (dadosAlt && Array.isArray(dadosAlt.alunos)) {
+          listaTurmas = [...new Set(
+            dadosAlt.alunos.map(a => String(a.serie || "").trim()).filter(Boolean)
+          )];
+        }
       }
-      document.getElementById('filtroSerie').innerHTML = html;
+
+      listaTurmas.sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+      let html = '<option value="">Selecione a Série...</option>';
+      listaTurmas.forEach(turma => {
+        html += `<option value="${turma}">${turma}</option>`;
+      });
+      selectSerie.innerHTML = html;
+
     } catch (e) {
-      document.getElementById('filtroSerie').innerHTML = '<option value="">Erro ao carregar turmas</option>';
+      console.error("Erro detalhado ao carregar turmas:", e);
+      selectSerie.innerHTML = `<option value="">Erro ao carregar turmas (${e.message})</option>`;
     }
   };
-
   // Função Principal para Calcular Notas da Turma
   async function carregarNotasTurma() {
     const anoLetivo = document.getElementById('filtroAno').value;
